@@ -29,6 +29,9 @@
     <properties>
         <java.version>21</java.version>
         <aws.java.sdk.version>2.54.9</aws.java.sdk.version>
+        <logback.version>1.6.6</logback.version>
+        <hibernate.version>7.2.26.Final</hibernate.version>
+        <tomcat.version>11.0.30</tomcat.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -109,6 +112,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
+            <version>42.7.15</version>
             <scope>runtime</scope>
         </dependency>
         <dependency>
@@ -136,6 +140,18 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa-test</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.vaadin.external.google</groupId>
+                    <artifactId>android-json</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.json</groupId>
+            <artifactId>json</artifactId>
+            <version>20250517</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -168,6 +184,12 @@
             <artifactId>jjwt-impl</artifactId>
             <version>0.12.7</version>
             <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.objenesis</groupId>
+            <artifactId>objenesis</artifactId>
+            <version>3.6</version>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

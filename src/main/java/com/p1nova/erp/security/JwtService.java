@@ -134,6 +134,8 @@ public class JwtService {
 
         return Jwts.parser()
                 .verifyWith(signingKey)
+                .zip().clear()
+                .and()
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
