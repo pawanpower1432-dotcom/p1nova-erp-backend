@@ -8,6 +8,7 @@ import com.p1nova.erp.entity.FaceEnrollment;
 import com.p1nova.erp.repository.EmployeeRepository;
 import com.p1nova.erp.repository.FaceEnrollmentRepository;
 import com.p1nova.erp.service.FaceService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,7 +34,7 @@ public class FaceServiceImpl implements FaceService {
     private EmployeeRepository employeeRepository;
 
     @Autowired
-    private RekognitionClient rekognitionClient;
+    private ObjectProvider<RekognitionClient> rekognitionClientProvider;
 
     @Override
     public String createLivenessSession() {
@@ -49,7 +50,8 @@ public class FaceServiceImpl implements FaceService {
                         .build();
 
         CreateFaceLivenessSessionResponse response =
-                rekognitionClient.createFaceLivenessSession(request);
+                getRekognitionClient()
+                        .createFaceLivenessSession(request);
 
         return response.sessionId();
     }
@@ -65,7 +67,8 @@ public class FaceServiceImpl implements FaceService {
                         .build();
 
         GetFaceLivenessSessionResultsResponse response =
-                rekognitionClient.getFaceLivenessSessionResults(request);
+                getRekognitionClient()
+                        .getFaceLivenessSessionResults(request);
 
         Map<String, Object> result = new HashMap<>();
 
@@ -193,5 +196,19 @@ public class FaceServiceImpl implements FaceService {
          * Do not trust frontend livenessVerified as final result.
          */
         return false;
+    }
+
+    private RekognitionClient getRekognitionClient() {
+
+        RekognitionClient client =
+                rekognitionClientProvider.getIfAvailable();
+
+        if (client == null) {
+            throw new IllegalStateException(
+                    "AWS Rekognition is currently disabled"
+            );
+        }
+
+        return client;
     }
 }
