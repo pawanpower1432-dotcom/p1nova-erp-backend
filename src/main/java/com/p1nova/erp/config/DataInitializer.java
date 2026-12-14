@@ -3,6 +3,7 @@ package com.p1nova.erp.config;
 import com.p1nova.erp.entity.Department;
 import com.p1nova.erp.entity.Employee;
 import com.p1nova.erp.entity.User;
+import com.p1nova.erp.enums.EmployeeStatus;
 import com.p1nova.erp.enums.Role;
 import com.p1nova.erp.repository.DepartmentRepository;
 import com.p1nova.erp.repository.EmployeeRepository;
@@ -13,15 +14,32 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Configuration
 public class DataInitializer {
+
+    private final TransactionTemplate transactionTemplate;
+
+    public DataInitializer(
+            PlatformTransactionManager transactionManager) {
+
+        this.transactionTemplate =
+                new TransactionTemplate(transactionManager);
+    }
 
     @Value("${app.bootstrap.hr-password:}")
     private String hrPassword;
 
     @Value("${app.bootstrap.hr-email:}")
     private String hrEmail;
+
+    @Value("${app.bootstrap.ceo-password:}")
+    private String ceoPassword;
+
+    @Value("${app.bootstrap.ceo-email:}")
+    private String ceoEmail;
 
     @Bean
     public CommandLineRunner initializeData(
@@ -30,87 +48,169 @@ public class DataInitializer {
             DepartmentRepository departmentRepository,
             PasswordEncoder passwordEncoder) {
 
-        return args -> {
+        return args -> transactionTemplate.executeWithoutResult(status ->
 
-            // Find HR User
-            User hrUser = userRepository.findAll()
-                    .stream()
-                    .filter(user -> user.getRole() == Role.HR)
-                    .findFirst()
-                    .orElse(null);
+                initializeAccounts(
+                        userRepository,
+                        employeeRepository,
+                        departmentRepository,
+                        passwordEncoder)
+        );
+    }
 
-            // Create HR User if it does not exist
-            if (hrUser == null) {
+    public void initializeAccounts(
+            UserRepository userRepository,
+            EmployeeRepository employeeRepository,
+            DepartmentRepository departmentRepository,
+            PasswordEncoder passwordEncoder) {
 
-                if (hrPassword.isBlank()) {
-                    throw new IllegalStateException(
-                            "P1NOVA HR password is not configured.");
-                }
+        // 1. Create or retrieve HR department
+        Department hrDepartment = findOrCreateDepartment(
+                departmentRepository,
+                "HR",
+                "Human Resources");
 
-                hrUser = new User();
+        // 2. Create or retrieve CEO department
+        Department ceoDepartment = findOrCreateDepartment(
+                departmentRepository,
+                "CEO",
+                "Executive");
 
-                hrUser.setUsername("hr");
-                hrUser.setPassword(
-                        passwordEncoder.encode(hrPassword));
-                hrUser.setRole(Role.HR);
+        // 3. Initialize HR account
+        initializeUser(
+                userRepository,
+                employeeRepository,
+                passwordEncoder,
+                Role.HR,
+                "hr",
+                hrPassword,
+                hrEmail,
+                "HR Admin",
+                "HR Manager",
+                "9999999999",
+                hrDepartment);
 
-                hrUser = userRepository.save(hrUser);
+        // 4. Initialize CEO account
+        initializeUser(
+                userRepository,
+                employeeRepository,
+                passwordEncoder,
+                Role.CEO,
+                "ceo",
+                ceoPassword,
+                ceoEmail,
+                "CEO Admin",
+                "Chief Executive Officer",
+                "9999999998",
+                ceoDepartment);
+
+        System.out.println(
+                "P1NOVA HR and CEO initialization completed.");
+    }
+
+    private Department findOrCreateDepartment(
+            DepartmentRepository departmentRepository,
+            String code,
+            String name) {
+
+        Department department = departmentRepository.findAll()
+                .stream()
+                .filter(item -> code.equalsIgnoreCase(
+                        item.getDepartmentCode()))
+                .findFirst()
+                .orElse(null);
+
+        if (department == null) {
+
+            department = new Department();
+            department.setDepartmentCode(code);
+            department.setDepartmentName(name);
+
+            department = departmentRepository.save(department);
+        }
+
+        return department;
+    }
+
+    private void initializeUser(
+            UserRepository userRepository,
+            EmployeeRepository employeeRepository,
+            PasswordEncoder passwordEncoder,
+            Role role,
+            String username,
+            String bootstrapPassword,
+            String email,
+            String employeeName,
+            String designation,
+            String phone,
+            Department department) {
+
+        User user = userRepository.findAll()
+                .stream()
+                .filter(item -> item.getRole() == role)
+                .findFirst()
+                .orElse(null);
+
+        // Create user only when missing
+        if (user == null) {
+
+            if (bootstrapPassword == null
+                    || bootstrapPassword.isBlank()) {
+
+                throw new IllegalStateException(
+                        username.toUpperCase()
+                                + " bootstrap password is not configured.");
             }
 
-            // Find HR Department
-            Department hrDepartment = departmentRepository.findAll()
-                    .stream()
-                    .filter(dept ->
-                            "HR".equalsIgnoreCase(
-                                    dept.getDepartmentCode()))
-                    .findFirst()
-                    .orElse(null);
+            if (email == null || email.isBlank()) {
 
-            // Create HR Department if it does not exist
-            if (hrUser == null) {
-
-                if (hrPassword.isBlank()) {
-                    throw new IllegalStateException(
-                            "P1NOVA HR password is not configured.");
-                }
-
-                hrUser = new User();
-                hrUser.setUsername("hr");
-                hrUser.setPassword(passwordEncoder.encode(hrPassword));
-                hrUser.setRole(Role.HR);
-
-                hrUser = userRepository.save(hrUser);
-
+                throw new IllegalStateException(
+                        username.toUpperCase()
+                                + " bootstrap email is not configured.");
             }
 
-            // Create HR Employee only if User has no Employee
-            if (hrUser.getEmployee() == null) {
+            user = new User();
+            user.setUsername(username);
 
-                if (hrEmail.isBlank()) {
-                    throw new IllegalStateException(
-                            "P1NOVA HR email is not configured.");
-                }
+            user.setPassword(
+                    passwordEncoder.encode(bootstrapPassword));
 
-                Employee hrEmployee = new Employee();
+            user.setRole(role);
 
-                hrEmployee.setName("HR Admin");
-                hrEmployee.setEmail(hrEmail);
-                hrEmployee.setPhone("9999999999");
-                hrEmployee.setDepartment(hrDepartment);
-                hrEmployee.setDesignation("HR Manager");
-                hrEmployee.setSalary(50000.0);
+            user = userRepository.save(user);
+        }
 
-                hrEmployee =
-                        employeeRepository.save(hrEmployee);
+        // Preserve existing employee profile
+        Employee employee = user.getEmployee();
 
-                // Link HR User with HR Employee
-                hrUser.setEmployee(hrEmployee);
+        if (employee == null) {
 
-                userRepository.save(hrUser);
+            if (email == null || email.isBlank()) {
 
-                System.out.println(
-                        "P1NOVA HR Employee linked successfully.");
+                throw new IllegalStateException(
+                        username.toUpperCase()
+                                + " employee email is not configured.");
             }
-        };
+
+            employee = new Employee();
+            employee.setName(employeeName);
+            employee.setEmail(email);
+            employee.setPhone(phone);
+            employee.setDesignation(designation);
+            employee.setSalary(
+                    role == Role.HR ? 50000.0 : 0.0);
+            employee.setStatus(EmployeeStatus.ACTIVE);
+        }
+
+        // Link employee to correct department
+        employee.setDepartment(department);
+
+        employee = employeeRepository.save(employee);
+
+        if (user.getEmployee() == null) {
+
+            user.setEmployee(employee);
+            userRepository.save(user);
+        }
     }
 }

@@ -173,7 +173,11 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public void updateRole(UpdateRoleRequestDTO request) {
 
-        final Long CEO_USER_ID = 3L;
+        Long CEO_USER_ID = userRepository.findAll().stream().
+        filter(user -> user.getRole() == Role.CEO)
+                .map(User::getId)
+                .findFirst()
+                .orElse(null);
 
         User user = userRepository
                 .findByUsername(request.getUsername())
@@ -182,7 +186,8 @@ public class AuthServiceImpl implements AuthService {
                                 "User not found"));
 
         // Protect the designated CEO account using immutable User ID
-        if (CEO_USER_ID.equals(user.getId())) {
+        if (CEO_USER_ID != null &&
+                CEO_USER_ID.equals(user.getId())) {
 
             if (request.getRole() != Role.CEO) {
                 throw new BadRequestException(
