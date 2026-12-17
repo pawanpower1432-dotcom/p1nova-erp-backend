@@ -22,7 +22,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
+import java.util.HexFormat;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -58,7 +61,7 @@ public class AuthServiceImpl implements AuthService {
 
     // LOGIN
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = BadRequestException.class)
     public AuthResponseDTO login(LoginRequestDTO request) {
 
         User user = userRepository
@@ -67,9 +70,42 @@ public class AuthServiceImpl implements AuthService {
                         new BadRequestException(
                                 "Invalid username or password"));
 
+        // Account disabled check
+        if (!user.isEnabled()) {
+            throw new BadRequestException(
+                    "Account is disabled");
+        }
+
+        // Account lock expiry check
+        if (!user.isAccountNonLocked()) {
+
+            if (user.getLockedUntil() != null
+                    && LocalDateTime.now().isBefore(user.getLockedUntil())) {
+
+                throw new BadRequestException(
+                        "Account temporarily locked. Try again later.");
+            }
+
+            // Unlock after lock duration
+            user.setAccountNonLocked(true);
+            user.setFailedLoginAttempts(0);
+            user.setLockedUntil(null);
+        }
+
+        // Password validation
         if (!passwordEncoder.matches(
                 request.getPassword(),
                 user.getPassword())) {
+
+            int attempts = user.getFailedLoginAttempts() + 1;
+            user.setFailedLoginAttempts(attempts);
+
+            if (attempts >= 5) {
+                user.setAccountNonLocked(false);
+                user.setLockedUntil(LocalDateTime.now().plusMinutes(15));
+            }
+
+            userRepository.save(user);
 
             throw new BadRequestException(
                     "Invalid username or password");
@@ -78,6 +114,11 @@ public class AuthServiceImpl implements AuthService {
         Employee employee = user.getEmployee();
 
         validateEmployeeStatus(employee);
+
+        // Reset failed attempts after successful login
+        user.setFailedLoginAttempts(0);
+        user.setAccountNonLocked(true);
+        user.setLockedUntil(null);
 
         user.setLastLogin(LocalDateTime.now());
         userRepository.save(user);
@@ -88,7 +129,6 @@ public class AuthServiceImpl implements AuthService {
                         user.getRole().name(),
                         user.getTokenVersion()
                 );
-
 
         String refreshToken =
                 refreshTokenService.createRefreshToken(user);
@@ -128,6 +168,13 @@ public class AuthServiceImpl implements AuthService {
 
         // 2. Get token owner
         User user = storedToken.getUser();
+
+        if (!user.isEnabled() || !user.isAccountNonLocked()) {
+            refreshTokenService.revokeAllUserTokens(user.getId());
+
+            throw new BadRequestException(
+                    "Account is unavailable");
+        }
 
         // 3. Verify employee status
         Employee employee = user.getEmployee();
@@ -173,8 +220,8 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public void updateRole(UpdateRoleRequestDTO request) {
 
-        Long CEO_USER_ID = userRepository.findAll().stream().
-        filter(user -> user.getRole() == Role.CEO)
+        Long CEO_USER_ID = userRepository.findByRole(Role.CEO)
+                .stream()
                 .map(User::getId)
                 .findFirst()
                 .orElse(null);
@@ -225,31 +272,53 @@ public class AuthServiceImpl implements AuthService {
     public String forgotPassword(
             ForgotPasswordRequestDTO request) {
 
-        User user = userRepository
-                .findByUsername(request.getUsername())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found"));
+        userRepository.findByUsernameForUpdate(request.getUsername())
+                .ifPresent(user -> {
 
-        String tokenValue = UUID.randomUUID().toString();
+                    LocalDateTime now = LocalDateTime.now();
 
-        PasswordResetToken resetToken =
-                new PasswordResetToken(
-                        tokenValue,
-                        user,
-                        LocalDateTime.now().plusMinutes(15));
+                    long recentRequests =
+                            passwordResetTokenRepository
+                                    .countByUser_IdAndCreatedAtAfter(
+                                            user.getId(),
+                                            now.minusMinutes(15));
 
-        passwordResetTokenRepository.save(resetToken);
+                    if (recentRequests >= 3) {
+                        return;
+                    }
 
-        String email = user.getEmployee() != null
-                ? user.getEmployee().getEmail()
-                : user.getUsername();
+                    String tokenValue = UUID.randomUUID().toString();
 
-        emailService.sendPasswordResetEmail(
-                email,
-                tokenValue);
+                    String tokenHash;
 
-        return "Password reset instructions sent to your email";
+                    try {
+                        tokenHash = HexFormat.of().formatHex(
+                                MessageDigest.getInstance("SHA-256")
+                                        .digest(tokenValue.getBytes(StandardCharsets.UTF_8))
+                        );
+                    } catch (NoSuchAlgorithmException exception) {
+                        throw new IllegalStateException(
+                                "SHA-256 algorithm unavailable", exception);
+                    }
+
+                    PasswordResetToken resetToken =
+                            new PasswordResetToken(
+                                    tokenHash,
+                                    user,
+                                    LocalDateTime.now().plusMinutes(15));
+
+                    passwordResetTokenRepository.save(resetToken);
+
+                    String email = user.getEmployee() != null
+                            ? user.getEmployee().getEmail()
+                            : user.getUsername();
+
+                    emailService.sendPasswordResetEmail(
+                            email,
+                            tokenValue);
+                });
+
+        return "If the account exists, password reset instructions will be sent to the registered email";
     }
 
     // CREATE USER ACCOUNT
@@ -314,9 +383,24 @@ public class AuthServiceImpl implements AuthService {
     public String resetPassword(
             ResetPasswordRequestDTO request) {
 
+        String tokenHash;
+
+        try {
+            tokenHash = HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256")
+                            .digest(
+                                    request.getToken()
+                                            .getBytes(StandardCharsets.UTF_8)
+                            )
+            );
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(
+                    "SHA-256 algorithm unavailable", exception);
+        }
+
         PasswordResetToken resetToken =
                 passwordResetTokenRepository
-                        .findByToken(request.getToken())
+                        .findByTokenHashForUpdate(tokenHash)
                         .orElseThrow(() ->
                                 new BadRequestException(
                                         "Invalid reset token"));
@@ -341,12 +425,20 @@ public class AuthServiceImpl implements AuthService {
 
         user.setMustChangePassword(true);
 
+        // Invalidate existing access tokens
+        user.setTokenVersion(user.getTokenVersion() + 1);
+
+        // Reset failed login attempts
+        user.setFailedLoginAttempts(0);
+        user.setAccountNonLocked(true);
+        user.setLockedUntil(null);
+
         userRepository.save(user);
 
         resetToken.setUsed(true);
         passwordResetTokenRepository.save(resetToken);
 
-        // Revoke all existing refresh sessions after password reset
+        // Revoke all existing refresh sessions
         refreshTokenService.revokeAllUserTokens(user.getId());
 
         return "Password reset successfully";

@@ -24,7 +24,6 @@ public class DataInitializer {
 
     public DataInitializer(
             PlatformTransactionManager transactionManager) {
-
         this.transactionTemplate =
                 new TransactionTemplate(transactionManager);
     }
@@ -49,87 +48,63 @@ public class DataInitializer {
             PasswordEncoder passwordEncoder) {
 
         return args -> transactionTemplate.executeWithoutResult(status ->
-
                 initializeAccounts(
                         userRepository,
                         employeeRepository,
                         departmentRepository,
-                        passwordEncoder)
+                        passwordEncoder
+                )
         );
     }
 
-    public void initializeAccounts(
+    private void initializeAccounts(
             UserRepository userRepository,
             EmployeeRepository employeeRepository,
             DepartmentRepository departmentRepository,
             PasswordEncoder passwordEncoder) {
 
-        // 1. Create or retrieve HR department
         Department hrDepartment = findOrCreateDepartment(
-                departmentRepository,
-                "HR",
-                "Human Resources");
+                departmentRepository, "HR", "Human Resources"
+        );
 
-        // 2. Create or retrieve CEO department
         Department ceoDepartment = findOrCreateDepartment(
-                departmentRepository,
-                "CEO",
-                "Executive");
+                departmentRepository, "CEO", "Executive"
+        );
 
-        // 3. Initialize HR account
         initializeUser(
-                userRepository,
-                employeeRepository,
-                passwordEncoder,
-                Role.HR,
-                "hr",
-                hrPassword,
-                hrEmail,
-                "HR Admin",
-                "HR Manager",
-                "9999999999",
-                hrDepartment);
+                userRepository, employeeRepository, passwordEncoder,
+                Role.HR, "hr", hrPassword, hrEmail,
+                "HR Admin", "HR Manager", "9999999999",
+                hrDepartment
+        );
 
-        // 4. Initialize CEO account
         initializeUser(
-                userRepository,
-                employeeRepository,
-                passwordEncoder,
-                Role.CEO,
-                "ceo",
-                ceoPassword,
-                ceoEmail,
-                "CEO Admin",
-                "Chief Executive Officer",
-                "9999999998",
-                ceoDepartment);
+                userRepository, employeeRepository, passwordEncoder,
+                Role.CEO, "ceo", ceoPassword, ceoEmail,
+                "CEO Admin", "Chief Executive Officer", "9999999998",
+                ceoDepartment
+        );
 
         System.out.println(
-                "P1NOVA HR and CEO initialization completed.");
+                "P1NOVA HR and CEO initialization completed."
+        );
     }
 
     private Department findOrCreateDepartment(
-            DepartmentRepository departmentRepository,
+            DepartmentRepository repository,
             String code,
             String name) {
 
-        Department department = departmentRepository.findAll()
-                .stream()
-                .filter(item -> code.equalsIgnoreCase(
-                        item.getDepartmentCode()))
+        return repository.findAll().stream()
+                .filter(d -> code.equalsIgnoreCase(
+                        d.getDepartmentCode()))
                 .findFirst()
-                .orElse(null);
-
-        if (department == null) {
-
-            department = new Department();
-            department.setDepartmentCode(code);
-            department.setDepartmentName(name);
-
-            department = departmentRepository.save(department);
-        }
-
-        return department;
+                .orElseGet(() -> {
+                    Department department = new Department();
+                    department.setDepartmentCode(code);
+                    department.setDepartmentName(name);
+                    return repository.save(department);
+                });
     }
 
     private void initializeUser(
@@ -145,51 +120,47 @@ public class DataInitializer {
             String phone,
             Department department) {
 
-        User user = userRepository.findAll()
-                .stream()
-                .filter(item -> item.getRole() == role)
-                .findFirst()
+        // Always look up by the unique username first.
+        User user = userRepository
+                .findByUsernameForUpdate(username)
                 .orElse(null);
 
-        // Create user only when missing
+        // Fallback lookup before considering account creation.
         if (user == null) {
+            user = userRepository.findByUsername(username)
+                    .orElse(null);
+        }
 
+        boolean newUser = (user == null);
+
+        if (newUser) {
             if (bootstrapPassword == null
                     || bootstrapPassword.isBlank()) {
-
                 throw new IllegalStateException(
-                        username.toUpperCase()
-                                + " bootstrap password is not configured.");
-            }
-
-            if (email == null || email.isBlank()) {
-
-                throw new IllegalStateException(
-                        username.toUpperCase()
-                                + " bootstrap email is not configured.");
+                        "Missing bootstrap password for " + username
+                );
             }
 
             user = new User();
             user.setUsername(username);
-
             user.setPassword(
-                    passwordEncoder.encode(bootstrapPassword));
-
-            user.setRole(role);
-
-            user = userRepository.save(user);
+                    passwordEncoder.encode(bootstrapPassword)
+            );
         }
 
-        // Preserve existing employee profile
+        // Correct the role of the confirmed bootstrap account.
+        if (user.getRole() != role) {
+            user.setRole(role);
+        }
+
+        // Reuse the linked employee profile whenever available.
         Employee employee = user.getEmployee();
 
         if (employee == null) {
-
             if (email == null || email.isBlank()) {
-
                 throw new IllegalStateException(
-                        username.toUpperCase()
-                                + " employee email is not configured.");
+                        "Missing bootstrap email for " + username
+                );
             }
 
             employee = new Employee();
@@ -197,20 +168,22 @@ public class DataInitializer {
             employee.setEmail(email);
             employee.setPhone(phone);
             employee.setDesignation(designation);
-            employee.setSalary(
-                    role == Role.HR ? 50000.0 : 0.0);
+            employee.setSalary(role == Role.HR ? 50000.0 : 0.0);
             employee.setStatus(EmployeeStatus.ACTIVE);
         }
 
-        // Link employee to correct department
+        // Update department without replacing the employee profile.
         employee.setDepartment(department);
-
         employee = employeeRepository.save(employee);
 
-        if (user.getEmployee() == null) {
+        // Link the employee and save the user once.
+        user.setEmployee(employee);
+        userRepository.save(user);
 
-            user.setEmployee(employee);
-            userRepository.save(user);
-        }
+        System.out.println(
+                "Bootstrap account checked: " + username
+                        + " | Role: " + role
+                        + " | New account: " + newUser
+        );
     }
 }

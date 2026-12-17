@@ -17,8 +17,8 @@ public class PasswordResetToken {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
-    private String token;
+    @Column(nullable = false, unique = true, length = 64)
+    private String tokenHash;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
@@ -28,17 +28,25 @@ public class PasswordResetToken {
     private LocalDateTime expiryTime;
 
     @Column(nullable = false)
+    private LocalDateTime createdAt;
+
+    @Column(nullable = false)
     private boolean used = false;
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+    }
 
     public PasswordResetToken() {
     }
 
     public PasswordResetToken(
-            String token,
+            String tokenHash,
             User user,
             LocalDateTime expiryTime) {
 
-        this.token = token;
+        this.tokenHash = tokenHash;
         this.user = user;
         this.expiryTime = expiryTime;
         this.used = false;

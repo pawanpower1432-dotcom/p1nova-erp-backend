@@ -5,7 +5,7 @@ import com.p1nova.erp.entity.User;
 import com.p1nova.erp.enums.Role;
 import com.p1nova.erp.repository.UserRepository;
 import com.p1nova.erp.service.DemoSessionService;
-
+import com.p1nova.erp.enums.EmployeeStatus;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -157,6 +157,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         .orElse(null);
 
                 if (user == null) {
+                    sendUnauthorized(response);
+                    return;
+                }
+
+                if (!userDetails.isEnabled()
+                        || !userDetails.isAccountNonLocked()) {
+
+                    sendUnauthorized(response);
+                    return;
+                }
+
+                if (user.getEmployee() == null
+                        || user.getEmployee().getStatus() != EmployeeStatus.ACTIVE) {
+
                     sendUnauthorized(response);
                     return;
                 }

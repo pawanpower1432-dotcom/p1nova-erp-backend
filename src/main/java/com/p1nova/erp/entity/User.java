@@ -30,6 +30,17 @@ public class User {
     @Column(nullable = false)
     private boolean mustChangePassword = true;
 
+    @Column(nullable = false)
+    private boolean enabled = true;
+
+    @Column(nullable = false)
+    private boolean accountNonLocked = true;
+
+    @Column(nullable = false)
+    private int failedLoginAttempts = 0;
+
+    private LocalDateTime lockedUntil;
+
     @Column(name = "token_version", nullable = false)
     private Integer tokenVersion = 0;
 
